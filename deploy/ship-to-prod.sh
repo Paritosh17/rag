@@ -43,7 +43,7 @@ quiet gh api -X PUT "repos/$REPO/environments/production" \
 if ! gh api "repos/$REPO/environments/production/deployment-branch-policies" --jq '.branch_policies[].name' 2>/dev/null | grep -qx 'v\*'; then
   quiet gh api -X POST "repos/$REPO/environments/production/deployment-branch-policies" -f name='v*' -f type=tag
 fi
-echo "   no required reviewers are set, so deploys run without approval. Add one in Settings > Environments."
+echo "   a required reviewer approves each deploy: approve it at the run link below (Review deployments), or the watch will wait."
 
 step "3. Environment secrets (values are never printed)"
 have=$(gh secret list --env production --repo "$REPO" 2>/dev/null | awk '{print $1}' | sort | tr '\n' ' ')
