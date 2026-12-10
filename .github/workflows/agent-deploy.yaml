@@ -39,6 +39,8 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a version tag"; exit 1; }
       - name: The tagged commit must be on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+      - name: Pre-deployment audit, in release mode, on the tagged commit
+        run: python3 deploy/predeploy_audit.py --release "$TAG"
       - name: agent-ci must have passed on that exact commit
         run: |
           n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow agent-ci.yaml --commit "$GITHUB_SHA" --status success --json databaseId --jq 'length')

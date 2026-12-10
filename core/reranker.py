@@ -1,7 +1,6 @@
 from __future__ import annotations
 from typing import List, Dict, Any
 
-import numpy as np
 from rich.console import Console
 from rich.table import Table
 

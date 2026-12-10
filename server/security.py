@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-TOKEN_HEADER = "x-kb-token"
+TOKEN_HEADER = "x-kb-token"  # noqa: S105  header name, not a secret
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 CSP = (

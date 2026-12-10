@@ -10,7 +10,7 @@ from server.kb import KnowledgeBase
 
 KnowledgeBase.check_models = lambda self, force=False: None  # the checks must not call Gemini
 
-from server.app import app  # noqa: E402
+from server.app import app
 
 if __name__ == "__main__":
     # Same proxy settings as the systemd unit: the local reverse proxy tells us who the real client is.

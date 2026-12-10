@@ -206,7 +206,7 @@ The tests start the real app on a free port with a fake Gemini key and never cal
 
 GitHub Actions in `.github/workflows/`:
 
-- `agent-ci.yaml`: on every pull request and push to `main`. Tests on Python 3.12 and 3.13, frontend build, `npm audit`, `pip-audit`, lock-file check, secret scan, CodeQL, shellcheck/actionlint. Require the `ci-ok` check in branch protection.
+- `agent-ci.yaml`: on every pull request and push to `main`. Tests on Python 3.12 and 3.13, frontend build, `npm audit`, `pip-audit`, lock-file check, secret scan, CodeQL, shellcheck/actionlint, ruff/bandit, and the project-specific pre-deployment audit (`deploy/predeploy_audit.py`). Require the `ci-ok` check in branch protection.
 - `agent-deploy.yaml`: on a `vX.Y.Z` tag. Builds a release with an SBOM and signed provenance, then installs it on the server after approval, with a health check and automatic rollback.
 - `agent-rollback.yaml`: started by hand to reinstall an earlier release.
 

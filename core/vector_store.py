@@ -1,9 +1,8 @@
 from __future__ import annotations
 from pathlib import Path
-from typing import List, Tuple, Dict, Any
+from typing import List, Dict, Any
 
 import faiss
-import numpy as np
 
 from config import cfg
 from core.document_processor import Chunk
@@ -26,7 +25,7 @@ class FAISSVectorStore:
             batch = texts[start: start + batch_size]
             vecs = model.embed(batch)
             self.index.add(vecs)
-            for i, c in enumerate(chunks[start: start + batch_size]):
+            for c in chunks[start: start + batch_size]:
                 self.texts.append(c.text)
                 self.metadata.append({**c.metadata, "chunk_id": c.chunk_id, "text": c.text})
 

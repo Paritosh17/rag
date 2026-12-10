@@ -69,7 +69,7 @@ class DeployScript(unittest.TestCase):
             "KB_SKIP_VENV": "1", "KB_HEALTH_CMD": "true", **env,
         }
         assert fake.exists()
-        return subprocess.run(["bash", str(SCRIPT), sha], input=tarball, capture_output=True, env=e, timeout=120)
+        return subprocess.run(["bash", str(SCRIPT), sha], check=False, input=tarball, capture_output=True, env=e, timeout=120)
 
     def version(self):
         return (self.app / "VERSION").read_text()
@@ -159,7 +159,7 @@ class DeployScript(unittest.TestCase):
         self.assertEqual(self.restarts(), 2, "restarted once for the release and once after the rollback")
 
     def test_failed_restart_rolls_back(self):
-        (self.tmp / "systemctl").write_text(f'#!/bin/sh\necho "$@" >> "{self.calls}"\n[ "$1" = restart ] && [ ! -f "{self.tmp}/second" ] && touch "{self.tmp}/second" && exit 1\nexit 0\n')
+        (self.tmp / "systemctl").write_text(f'#!/bin/sh\necho "$@" >> "{self.calls}"\n[ "$1" = restart ] && [ ! -f "{self.tmp}/second" ] && touch "{self.tmp}/second" && exit 1\nexit 0\n')  # noqa: E501
         r = self.run_deploy(release("v2"))
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.version(), "v1")
@@ -173,7 +173,7 @@ class DeployScript(unittest.TestCase):
     def test_release_from_build_script_installs(self):
         """The tarball made by deploy/build-release.sh (as the workflow makes it) is accepted by kb-deploy."""
         out = subprocess.run(["bash", str(ROOT / "deploy" / "build-release.sh"), "v8.8.8", "abc1234"],
-                             capture_output=True, text=True, cwd=ROOT)
+                             check=False, capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(out.returncode, 0, out.stderr)
         tgz = ROOT / "dist" / "kb-v8.8.8.tgz"
         try:
@@ -193,12 +193,12 @@ class DeployScript(unittest.TestCase):
 
     def test_build_script_rejects_bad_tags(self):
         for bad in ("1.0.0", "v1.0", "v1.0.0; rm -rf /", "main"):
-            r = subprocess.run(["bash", str(ROOT / "deploy" / "build-release.sh"), bad], capture_output=True, text=True, cwd=ROOT)
+            r = subprocess.run(["bash", str(ROOT / "deploy" / "build-release.sh"), bad], check=False, capture_output=True, text=True, cwd=ROOT)
             self.assertNotEqual(r.returncode, 0, bad)
 
     def test_entry_wrapper_rejects_anything_but_a_sha256(self):
         for bad in ("", "ls", "rm -rf /", "a" * 63, "g" * 64, "A" * 64, "0" * 64 + " ; id"):
-            r = subprocess.run(["sh", str(ENTRY)], env={**os.environ, "SSH_ORIGINAL_COMMAND": bad}, capture_output=True)
+            r = subprocess.run(["sh", str(ENTRY)], check=False, env={**os.environ, "SSH_ORIGINAL_COMMAND": bad}, capture_output=True)
             self.assertEqual(r.returncode, 2, repr(bad))
             self.assertIn("bad request", r.stderr.decode())
 

@@ -645,7 +645,7 @@ class KnowledgeBase:
             try:
                 info = self._client.models.get(model=c["id"])
                 entry["limits"] = {"in": info.input_token_limit, "out": info.output_token_limit}
-            except Exception:
+            except Exception:  # noqa: S110  limits are optional; the model check below decides ok
                 pass
             try:
                 self._client.models.generate_content(

@@ -1,0 +1,24 @@
+target-version = "py312"
+line-length = 160
+extend-exclude = ["web", ".venv", "dist"]
+
+[lint]
+# E/F: errors and unused code; B: likely bugs; S: security (bandit rules); UP: outdated syntax; SIM/C4: needless complexity; PL: risky patterns
+select = ["E", "F", "W", "B", "S", "PLE", "PLW", "T20", "ASYNC", "RUF100"]
+ignore = [
+  "S101",     # asserts are fine in tests
+  "B008",     # FastAPI uses calls in defaults by design
+  "PLW2901",  # style only
+  "PLW0603",  # the rate limiter keeps one module-level guard
+  "B905",     # zip strictness is style here
+  "E741",
+]
+
+[lint.per-file-ignores]
+"server/*" = []
+"tests/*" = ["S", "T20", "E402"]
+"main.py" = ["T20", "E402"]
+"server/app.py" = ["E402"]
+"rag/*" = ["T20"]
+"core/*" = ["T20"]
+"deploy/predeploy_audit.py" = ["T20", "S603", "S607", "E501"]  # a CLI that prints and calls git by name

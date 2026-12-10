@@ -241,7 +241,7 @@ def boundary_notes(groups: Sequence[Tuple[Optional[int], Sequence[Dict]]], heade
         notes.setdefault(cid, {"start": [], "end": []})[where].append(msg)
 
     pages = [g for g in groups if g[0] is not None and g[1]]  # TXT files have no pages
-    for gi, (page, plist) in enumerate(pages):
+    for gi, (_page, plist) in enumerate(pages):
         first, last = plist[0], plist[-1]
         if gi > 0:
             prev_page, prev = pages[gi - 1][0], pages[gi - 1][1][-1]

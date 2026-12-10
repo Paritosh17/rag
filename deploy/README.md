@@ -82,3 +82,23 @@ If GitHub Actions is unavailable, on the server: `ls -t /var/backups/kb/code-*.t
 - The runner connects to the server's SSH port from GitHub's address ranges. If you restrict port 22 by IP, deploys need a self-hosted runner or a bastion.
 - The deploy key is a long-lived secret (but limited to this one forced command). Rotate it on a schedule.
 - Backups live on the same server. Copy them elsewhere for real disaster recovery.
+
+
+## Pre-deployment checks
+
+Run before every release (CI runs them on each push, and `agent-deploy` runs them again on the tagged commit):
+
+```bash
+python3 deploy/predeploy_audit.py                    # 26 project-specific security checks, no network
+python3 deploy/predeploy_audit.py --release v1.2.3   # adds tag, clean-tree and built-UI checks
+uvx ruff@0.14.10 check .                             # lint: bugs, unused code, security rules (ruff.toml)
+uvx bandit@1.8.6 -q -r core rag server config.py main.py deploy -ll
+```
+
+`predeploy_audit.py` guards what the security work in `docs/security/` fixed, so it cannot quietly come back:
+no pickle outside the sandboxed loader, no `shell=True`/`eval`, no HTML injection in the UI, the middleware,
+CSP, token and upload limits still present, prompt fencing, hash-locked dependencies, every GitHub Action pinned
+by SHA, least-privilege workflow tokens, the deploy gates, the systemd sandbox flags, the deploy script's
+checksum/rollback/permission logic, and no secrets, real IPs or state files in git. A line that must break a
+rule can carry `# audit: allow <check-id> <reason>`. `tests/test_predeploy_audit.py` plants each kind of
+regression and proves the audit catches it.

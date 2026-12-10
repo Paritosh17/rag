@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from tests.test_http_security import call, free_port  # noqa: E402
+from tests.test_http_security import call, free_port
 
 env = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "KB_API_TOKEN")}
 port = free_port()

@@ -142,8 +142,35 @@ jobs:
           enable-cache: false
       - name: shellcheck
         run: uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning deploy/*.sh run.sh
+      - name: ruff (bugs, unused code, security rules; see ruff.toml)
+        run: uvx ruff@0.14.10 check .
+      - name: bandit (medium and high severity)
+        run: uvx bandit@1.8.6 -q -r core rag server config.py main.py deploy -ll
       - name: actionlint
         run: uvx --from actionlint-py==1.7.12.25 actionlint
+
+  predeploy:
+    name: Pre-deployment security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Project-specific checks (deploy/predeploy_audit.py)
+        run: python3 deploy/predeploy_audit.py
+      - name: Write the result to the run summary
+        if: always()
+        run: |
+          {
+            echo "### Pre-deployment audit"
+            echo '```'
+            python3 deploy/predeploy_audit.py || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -185,7 +212,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [frontend, backend, lockfile, audit, secrets, lint, codeql, dependency-review]
+    needs: [frontend, backend, lockfile, audit, secrets, lint, predeploy, codeql, dependency-review]
     runs-on: ubuntu-latest
     steps:
       - name: Every job must have passed (dependency-review is skipped outside pull requests)

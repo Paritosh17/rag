@@ -3,7 +3,6 @@
 Run: .venv/bin/python -m unittest tests.test_storage -v
 Works in temp folders; the real .index/ and .cache/ are not touched.
 """
-import json
 import os
 import pickle
 import sqlite3

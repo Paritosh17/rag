@@ -94,7 +94,7 @@ def reset_conversation():
 @app.post("/api/ask")
 def ask(body: AskBody):
     if len(body.question) > 4000:
-        raise _error(422, "Keep questions under 4,000 characters.")
+        raise _error(422, "Keep questions under 4,000 characters.") from None
 
     def lines():
         for event in _kb().ask(body.question, body.rerank):
@@ -116,7 +116,7 @@ def documents():
 @app.post("/api/documents")
 async def upload(files: List[UploadFile] = File(...)):
     if len(files) > MAX_FILES_PER_UPLOAD:
-        raise _error(422, f"Add at most {MAX_FILES_PER_UPLOAD} files at a time.")
+        raise _error(422, f"Add at most {MAX_FILES_PER_UPLOAD} files at a time.") from None
     items = []
     total = 0
     for f in files:
@@ -132,14 +132,14 @@ async def upload(files: List[UploadFile] = File(...)):
                 break
         items.append((f.filename or "", bytes(data)))
         if total > MAX_UPLOAD_TOTAL_BYTES:
-            raise _error(413, "These files are too large to add together. Add fewer files at a time.")
+            raise _error(413, "These files are too large to add together. Add fewer files at a time.") from None
     try:
         saved, rejected = _kb().save_uploads(items)
         if not saved:
-            raise _error(422, "None of these files can be indexed.", rejected=rejected)
+            raise _error(422, "None of these files can be indexed.", rejected=rejected) from None
         job = _kb().start_job("add", paths=saved)
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
     return {"job": job, "rejected": rejected}
 
 
@@ -148,7 +148,7 @@ def document(name: str):
     try:
         return _kb().document(name)
     except NotFound:
-        raise _error(404, "This document isn't in the knowledge base.")
+        raise _error(404, "This document isn't in the knowledge base.") from None
 
 
 @app.post("/api/documents/{name}/reindex")
@@ -156,9 +156,9 @@ def reindex_document(name: str):
     try:
         return {"job": _kb().start_job("reindex-doc", doc=name)}
     except NotFound:
-        raise _error(404, "This document isn't in the knowledge base.")
+        raise _error(404, "This document isn't in the knowledge base.") from None
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.delete("/api/documents/{name}")
@@ -166,9 +166,9 @@ def remove_document(name: str):
     try:
         return {"job": _kb().start_job("remove", doc=name)}
     except NotFound:
-        raise _error(404, "This document isn't in the knowledge base.")
+        raise _error(404, "This document isn't in the knowledge base.") from None
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.post("/api/reindex")
@@ -176,7 +176,7 @@ def reindex_all():
     try:
         return {"job": _kb().start_job("reindex")}
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.get("/api/jobs/current")
@@ -194,15 +194,15 @@ def put_settings(values: dict):
     try:
         return _kb().update_settings(values)
     except SettingsError as exc:
-        raise _error(422, "Fix the highlighted settings.", fields=exc.errors)
+        raise _error(422, "Fix the highlighted settings.", fields=exc.errors) from None
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.post("/api/settings/estimate")
 def estimate(body: EstimateBody):
     if not (128 <= body.chunk_size <= 1536 and 0 <= body.chunk_overlap < body.chunk_size):
-        raise _error(422, "Overlap must be smaller than the passage size.")
+        raise _error(422, "Overlap must be smaller than the passage size.") from None
     return {"passages": _kb().estimate(body.chunk_size, body.chunk_overlap)}
 
 
