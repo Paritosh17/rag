@@ -23,3 +23,6 @@ web/dist/
 
 # Local policy log, not for publishing
 guardrail-log.md
+
+# Release builds
+/dist/

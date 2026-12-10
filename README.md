@@ -180,7 +180,9 @@ Changing the embedding model, chunk size or overlap requires re-indexing.
 │   ├── settings.py             # validated settings
 │   └── evidence.py             # citations and evidence highlighting
 ├── web/                   # React UI (Vite)
-├── tests/                 # unit and HTTP security tests
+├── tests/                 # unit, HTTP security and deploy-script tests
+├── deploy/                # release builder, server-side deploy script, systemd unit, setup guide
+├── .github/               # CI/CD workflows (agent-ci, agent-deploy, agent-rollback) and Dependabot
 ├── docs/security/         # audit checklists and deployment notes
 ├── files/                 # your documents
 ├── config.py  main.py  run.sh
@@ -197,6 +199,18 @@ python -m unittest discover -s tests -t .
 
 The tests start the real app on a free port with a fake Gemini key and never call Gemini. They cover the HTTP security layer, storage safety (no code runs from index or cache files), upload limits and prompt fencing.
 `tests/smoke_live.py` is a separate manual check that asks one real question, so it uses your key and bills a request.
+
+---
+
+## CI/CD
+
+GitHub Actions in `.github/workflows/`:
+
+- `agent-ci.yaml`: on every pull request and push to `main`. Tests on Python 3.12 and 3.13, frontend build, `npm audit`, `pip-audit`, lock-file check, secret scan, CodeQL, shellcheck/actionlint. Require the `ci-ok` check in branch protection.
+- `agent-deploy.yaml`: on a `vX.Y.Z` tag. Builds a release with an SBOM and signed provenance, then installs it on the server after approval, with a health check and automatic rollback.
+- `agent-rollback.yaml`: started by hand to reinstall an earlier release.
+
+Server and GitHub setup, the release steps and the limits are in [`deploy/README.md`](deploy/README.md). Nothing deploys until a tag is pushed.
 
 ---
 

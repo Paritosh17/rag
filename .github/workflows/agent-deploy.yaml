@@ -1,0 +1,159 @@
+name: agent-deploy
+
+# Deploys a release to production when a version tag is pushed:  git tag v1.2.3 && git push origin v1.2.3
+# Nothing deploys until that happens. The "production" environment (GitHub > Settings > Environments) should
+# require a reviewer, so a person approves each deploy. Setup steps are in deploy/README.md.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:   # run it from a tag ref to re-run a failed deploy of that tag
+
+permissions:
+  contents: read
+
+# One production change at a time, shared with the rollback workflow. A running deploy is never cancelled.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Only deploy a tested release from main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REF_TYPE: ${{ github.ref_type }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Must be a version tag
+        run: |
+          [ "$REF_TYPE" = "tag" ] || { echo "::error::run this workflow from a tag (vX.Y.Z), not a branch"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a version tag"; exit 1; }
+      - name: The tagged commit must be on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+      - name: agent-ci must have passed on that exact commit
+        run: |
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow agent-ci.yaml --commit "$GITHUB_SHA" --status success --json databaseId --jq 'length')
+          [ "$n" -ge 1 ] || { echo "::error::no successful agent-ci run for $GITHUB_SHA"; exit 1; }
+
+  build:
+    name: Build, SBOM and provenance
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write       # sign the build provenance
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web UI
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Build the release tarball
+        run: deploy/build-release.sh "$TAG" "$GITHUB_SHA"
+      - name: Software bill of materials
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: dist/kb-${{ github.ref_name }}.sbom.cdx.json
+          upload-artifact: false
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/kb-${{ github.ref_name }}.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to production
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production          # protect it: required reviewers, tags only (vX.Y.Z). No url: the host stays out of the public UI
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      PROD_URL: ${{ secrets.PROD_URL }}
+      SMOKE_EXPECT_STATUS: ${{ vars.SMOKE_EXPECT_STATUS || '401' }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Check the tarball against its recorded checksum
+        working-directory: release
+        run: sha256sum --check "kb-$TAG.tgz.sha256"
+      - name: Install the deploy key and the pinned server host key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ] \
+            || { echo "::error::set DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS as secrets on the production environment"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Send the release (the server verifies, installs, health-checks and rolls back on failure)
+        run: |
+          digest=$(cut -d' ' -f1 "release/kb-$TAG.tgz.sha256")
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "$digest" < "release/kb-$TAG.tgz"
+      - name: Smoke test from outside (valid certificate, login still required)
+        run: |
+          [ -n "$PROD_URL" ] || { echo "PROD_URL is not set, skipping the outside check"; exit 0; }
+          code=$(curl -sS --max-time 20 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w '%{http_code}' "$PROD_URL")
+          echo "GET $PROD_URL -> $code (expected $SMOKE_EXPECT_STATUS)"
+          [ "$code" = "$SMOKE_EXPECT_STATUS" ] || { echo "::error::unexpected status $code"; exit 1; }
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts
+
+  publish:
+    name: Publish the release
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write       # create the GitHub release; the rollback workflow downloads from it
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Create the release (only versions that deployed successfully get one)
+        run: |
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --generate-notes || gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber

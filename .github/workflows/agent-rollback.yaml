@@ -1,0 +1,95 @@
+name: agent-rollback
+
+# Put an earlier release back in production. Run it by hand: Actions > agent-rollback > Run workflow.
+# It reinstalls a release that was published by agent-deploy, so only versions that deployed successfully can
+# be chosen. It uses the same server-side script, so it backs up, health-checks and rolls back its own failure.
+# It restores CODE only. Data (index, uploaded files) is not changed; see deploy/README.md for data restores.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to restore, for example v1.2.0"
+        required: true
+        type: string
+      reason:
+        description: "Why (recorded in the run summary)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Roll back production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production          # same approval rules as a normal deploy
+    permissions:
+      contents: read
+      id-token: write           # needed by gh attestation verify
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      REASON: ${{ inputs.reason }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      PROD_URL: ${{ secrets.PROD_URL }}
+      SMOKE_EXPECT_STATUS: ${{ vars.SMOKE_EXPECT_STATUS || '401' }}
+    steps:
+      - name: Check the version
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$VERSION' is not a version like v1.2.3"; exit 1; }
+      - name: Download that release
+        run: |
+          mkdir release
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern "kb-$VERSION.tgz" --pattern "kb-$VERSION.tgz.sha256" \
+            || { echo "::error::no published release $VERSION (only versions that deployed successfully have one)"; exit 1; }
+      - name: Verify checksum and build provenance (it must have been built by agent-deploy in this repo)
+        working-directory: release
+        run: |
+          sha256sum --check "kb-$VERSION.tgz.sha256"
+          gh attestation verify "kb-$VERSION.tgz" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/agent-deploy.yaml"
+      - name: Install the deploy key and the pinned server host key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ] \
+            || { echo "::error::deploy secrets are not set on the production environment"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Reinstall that release on the server
+        run: |
+          digest=$(cut -d' ' -f1 "release/kb-$VERSION.tgz.sha256")
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "$digest" < "release/kb-$VERSION.tgz"
+      - name: Smoke test from outside
+        run: |
+          [ -n "$PROD_URL" ] || { echo "PROD_URL is not set, skipping the outside check"; exit 0; }
+          code=$(curl -sS --max-time 20 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w '%{http_code}' "$PROD_URL")
+          echo "GET $PROD_URL -> $code (expected $SMOKE_EXPECT_STATUS)"
+          [ "$code" = "$SMOKE_EXPECT_STATUS" ] || { echo "::error::unexpected status $code"; exit 1; }
+      - name: Record it
+        if: always()
+        run: |
+          {
+            echo "### Production rollback to \`$VERSION\`"
+            echo ""
+            echo "- Result: ${{ job.status }}"
+            echo "- Requested by: $GITHUB_ACTOR"
+            echo "- Reason: $REASON"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts

@@ -1,0 +1,31 @@
+[Unit]
+Description=Knowledge base (RAG web app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kb
+Group=kb
+WorkingDirectory=/opt/kb
+EnvironmentFile=/etc/kb/kb.env
+Environment=OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/kb/.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+# Hardening: read-only system, only the data folders are writable, no privilege gain.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/kb/.index /opt/kb/.cache /opt/kb/.kb /opt/kb/files
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

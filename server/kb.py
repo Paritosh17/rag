@@ -537,12 +537,13 @@ class KnowledgeBase:
             "version": 1, "indexed_at": at, "embedding_model": emb, "dim": int(dim),
             "chunk_size": size, "chunk_overlap": overlap, "documents": docs,
         }
-        tmp = INDEX_DIR.with_name(INDEX_DIR.name + ".tmp")
+        # Built inside the index folder, not beside it: the service can write there but not to the app directory.
+        INDEX_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = INDEX_DIR / ".build"
         shutil.rmtree(tmp, ignore_errors=True)
         vs.save(tmp)
         bm.save(tmp)
         self._write_manifest(tmp, new_manifest)
-        INDEX_DIR.mkdir(parents=True, exist_ok=True)
         with self.lock:
             for f in tmp.iterdir():
                 os.replace(f, INDEX_DIR / f.name)
