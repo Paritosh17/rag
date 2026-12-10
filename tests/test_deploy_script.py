@@ -51,6 +51,7 @@ class DeployScript(unittest.TestCase):
             (self.app / p).parent.mkdir(parents=True, exist_ok=True)
             (self.app / p).write_text(f"# {p} v1\n")
         (self.app / "VERSION").write_text("v1")
+        os.chmod(self.app, 0o750)  # like /opt/kb: the deploy must leave the directory's own mode alone
         (self.app / "core" / "stale.py").write_text("old\n")  # removed by the release
         for d in (".index", "files", ".kb", ".cache"):
             (self.app / d).mkdir()
@@ -87,6 +88,14 @@ class DeployScript(unittest.TestCase):
         self.assertEqual(self.restarts(), 1)
         self.assertEqual(len(list((self.tmp / "backups").glob("code-*.tgz"))), 1)
         self.assertFalse((self.tmp / "work" / "lock.d").exists(), "lock must be released")
+
+    def test_app_directory_mode_is_not_changed(self):
+        """Regression: rsync -a copied the staging folder's mode (700) onto the app directory and locked the service out."""
+        self.assertEqual(self.run_deploy(release("v2")).returncode, 0)
+        self.assertEqual(os.stat(self.app).st_mode & 0o777, 0o750)
+        r = self.run_deploy(release("v3"), KB_HEALTH_CMD="false")  # a rollback must not change it either
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(os.stat(self.app).st_mode & 0o777, 0o750)
 
     def test_wrong_checksum_changes_nothing(self):
         r = self.run_deploy(release("v2"), sha="0" * 64)

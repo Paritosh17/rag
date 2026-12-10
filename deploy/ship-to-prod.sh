@@ -3,7 +3,8 @@
 #
 #   KEY_DIR=/path/to/dir ./deploy/ship-to-prod.sh [vX.Y.Z]
 #
-# KEY_DIR must hold deploy_key and known_hosts (made when the server side was set up). It is deleted once the secrets are stored.
+# First run: KEY_DIR must hold deploy_key and known_hosts (made when the server side was set up); it is deleted once the
+# secrets are stored. Later runs find the secrets already stored and need no KEY_DIR.
 # Run it as the GitHub account that owns the repo (gh auth login). DRY_RUN=1 only prints what it would do.
 # Every step is safe to re-run.
 set -euo pipefail
@@ -11,7 +12,7 @@ set -euo pipefail
 REPO="${REPO:-Paritosh17/rag}"
 REMOTE="${REMOTE:-rag}"
 TAG="${1:-v1.0.0}"
-KEY_DIR="${KEY_DIR:?set KEY_DIR to the folder holding deploy_key and known_hosts}"
+KEY_DIR="${KEY_DIR:-}"   # only needed the first time, while the secrets are not stored yet
 DEPLOY_HOST_VALUE="${DEPLOY_HOST_VALUE:-40.121.36.4}"
 DEPLOY_USER_VALUE="${DEPLOY_USER_VALUE:-kbdeploy}"
 PROD_URL_VALUE="${PROD_URL_VALUE:-https://40-121-36-4.sslip.io}"
@@ -45,16 +46,23 @@ fi
 echo "   no required reviewers are set, so deploys run without approval. Add one in Settings > Environments."
 
 step "3. Environment secrets (values are never printed)"
-[ -n "$DRY" ] || { [ -f "$KEY_DIR/deploy_key" ] && [ -f "$KEY_DIR/known_hosts" ] || die "$KEY_DIR/deploy_key or known_hosts is missing"; }
-setsecret() { run gh secret set "$1" --env production --repo "$REPO" --body "$2"; [ -n "$DRY" ] || echo "   set $1"; }
-if [ -z "$DRY" ]; then
+have=$(gh secret list --env production --repo "$REPO" 2>/dev/null | awk '{print $1}' | sort | tr '\n' ' ')
+if [[ "$have" == "DEPLOY_HOST DEPLOY_KNOWN_HOSTS DEPLOY_SSH_KEY DEPLOY_USER PROD_URL " ]]; then
+  echo "   all five secrets are already stored, leaving them as they are"
+  SKIP_SECRETS=1
+fi
+if [ -z "${SKIP_SECRETS:-}" ] && [ -z "$DRY" ]; then
+  [ -f "$KEY_DIR/deploy_key" ] && [ -f "$KEY_DIR/known_hosts" ] || die "set KEY_DIR to the folder holding deploy_key and known_hosts"
+fi
+setsecret() { [ -n "${SKIP_SECRETS:-}" ] && return 0; run gh secret set "$1" --env production --repo "$REPO" --body "$2"; [ -n "$DRY" ] || echo "   set $1"; }
+if [ -z "${SKIP_SECRETS:-}" ] && [ -z "$DRY" ]; then
   gh secret set DEPLOY_SSH_KEY     --env production --repo "$REPO" < "$KEY_DIR/deploy_key";  echo "   set DEPLOY_SSH_KEY"
   gh secret set DEPLOY_KNOWN_HOSTS --env production --repo "$REPO" < "$KEY_DIR/known_hosts"; echo "   set DEPLOY_KNOWN_HOSTS"
 fi
 setsecret DEPLOY_HOST "$DEPLOY_HOST_VALUE"
 setsecret DEPLOY_USER "$DEPLOY_USER_VALUE"
 setsecret PROD_URL    "$PROD_URL_VALUE"
-if [ -z "$DRY" ]; then
+if [ -z "${SKIP_SECRETS:-}" ] && [ -z "$DRY" ]; then
   gh secret list --env production --repo "$REPO" | awk '{print "   stored: " $1}'
   rm -rf "$KEY_DIR" && echo "   deleted the local key folder"
 fi

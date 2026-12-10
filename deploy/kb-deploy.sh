@@ -83,6 +83,7 @@ fi
 
 rollback() {
   log "rolling back"
+  if [ "$(id -u)" = 0 ]; then chown "root:$RUN_USER" "$ROOT" && chmod 750 "$ROOT"; fi
   if [ ${#present[@]} -gt 0 ]; then
     for p in "${CODE_PATHS[@]}"; do rm -rf "${ROOT:?}/$p"; done
     tar -xzf "$BACKUPS/code-$ts.tgz" -C "$ROOT"
@@ -93,11 +94,13 @@ rollback() {
 }
 
 # 5. Swap the code in, keep the data
-rsync -a --delete \
+# -rlt, not -a: -a would copy the staging folder's owner and mode onto $ROOT itself and lock the service user out.
+rsync -rlt --delete \
   --exclude=/.venv --exclude=/.venv.new --exclude=/.venv.prev \
   --exclude=/.index --exclude=/.cache --exclude=/.kb --exclude=/files --exclude=/.env \
   "$WORK/release/" "$ROOT/"
 if [ "$(id -u)" = 0 ]; then
+  chown "root:$RUN_USER" "$ROOT" && chmod 750 "$ROOT"
   for p in "${CODE_PATHS[@]}"; do
     [ -e "$ROOT/$p" ] && chown -R "root:$RUN_USER" "$ROOT/$p" && chmod -R g+rX,g-w,o-rwx "$ROOT/$p"
   done
@@ -109,7 +112,13 @@ if [ -d "$ROOT/.venv.new" ]; then
   venv_swapped=1
 fi
 
-# 6. Restart and check
+# 6. The service user must still be able to enter and read the app, then restart and check
+if [ "$(id -u)" = 0 ] && command -v runuser >/dev/null; then
+  if ! runuser -u "$RUN_USER" -- test -x "$ROOT" || ! runuser -u "$RUN_USER" -- test -r "$ROOT/server/app.py"; then
+    log "$RUN_USER cannot read $ROOT"
+    rollback
+  fi
+fi
 "$SYSTEMCTL" restart "$SERVICE" || rollback
 healthy=0
 for _ in $(seq 1 30); do
