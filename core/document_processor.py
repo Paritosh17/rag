@@ -16,7 +16,9 @@ class Chunk:
 
     @property
     def chunk_id(self) -> str:
-        return hashlib.md5(self.text.encode()).hexdigest()[:12]
+        # Includes where the text came from, so identical passages in two files (or twice in one) keep distinct ids.
+        key = f"{self.metadata.get('source', '')}|{self.metadata.get('chunk_index', '')}|{self.text}"
+        return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 def _split_text(text: str, chunk_size: int, overlap: int) -> List[str]:

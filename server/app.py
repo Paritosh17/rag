@@ -27,11 +27,12 @@ if not os.environ.get("GEMINI_API_KEY"):
     raise SystemExit("GEMINI_API_KEY is not set. Add it to the .env file next to main.py.")
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from server.kb import Busy, KnowledgeBase, NotFound
+from server.kb import MAX_FILES_PER_UPLOAD, MAX_UPLOAD_BYTES, MAX_UPLOAD_TOTAL_BYTES, Busy, KnowledgeBase, NotFound
+from server.security import guard, security_middleware
 from server.settings import SettingsError
 
 WEB_DIST = REPO / "web" / "dist"
@@ -47,7 +48,13 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Knowledge base", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+# The interactive API docs are off unless KB_ENABLE_DOCS=1 (they load scripts from a CDN and list every route).
+_docs = os.environ.get("KB_ENABLE_DOCS") == "1"
+app = FastAPI(
+    title="Knowledge base", lifespan=lifespan,
+    docs_url="/api/docs" if _docs else None, openapi_url="/api/openapi.json" if _docs else None, redoc_url=None,
+)
+app.middleware("http")(security_middleware)
 
 
 def _kb() -> KnowledgeBase:
@@ -108,9 +115,24 @@ def documents():
 
 @app.post("/api/documents")
 async def upload(files: List[UploadFile] = File(...)):
+    if len(files) > MAX_FILES_PER_UPLOAD:
+        raise _error(422, f"Add at most {MAX_FILES_PER_UPLOAD} files at a time.")
     items = []
+    total = 0
     for f in files:
-        items.append((f.filename or "", await f.read()))
+        # Read in pieces and stop at the limit, so an oversized file never has to fit in memory.
+        data = bytearray()
+        while True:
+            piece = await f.read(1024 * 1024)
+            if not piece:
+                break
+            data += piece
+            total += len(piece)
+            if len(data) > MAX_UPLOAD_BYTES or total > MAX_UPLOAD_TOTAL_BYTES:
+                break
+        items.append((f.filename or "", bytes(data)))
+        if total > MAX_UPLOAD_TOTAL_BYTES:
+            raise _error(413, "These files are too large to add together. Add fewer files at a time.")
     try:
         saved, rejected = _kb().save_uploads(items)
         if not saved:
@@ -211,4 +233,8 @@ def spa(path: str):
     candidate = (WEB_DIST / path).resolve()
     if path and candidate.is_file() and WEB_DIST.resolve() in candidate.parents:
         return FileResponse(candidate)
-    return FileResponse(index, headers={"Cache-Control": "no-cache"})
+    # The token goes into the page, not into a cookie, so other sites can neither read nor send it.
+    html = index.read_text(encoding="utf-8").replace(
+        "</head>", f'<meta name="kb-token" content="{guard.token}"></head>', 1
+    )
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})

@@ -1,5 +1,10 @@
 // Thin client for the knowledge base API (server/app.py).
 
+// The server puts a per-run token in index.html; every API call must send it back.
+const tokenMeta = typeof document !== 'undefined' ? document.querySelector('meta[name="kb-token"]') : null
+const TOKEN = tokenMeta ? tokenMeta.content : ''
+const authHeaders = () => (TOKEN ? { 'X-KB-Token': TOKEN } : {})
+
 function messageOf(data, status) {
   const d = data && data.detail
   if (d && typeof d === 'object' && !Array.isArray(d) && d.message) return d.message
@@ -8,7 +13,7 @@ function messageOf(data, status) {
 }
 
 async function req(method, url, body, isForm = false) {
-  const opts = { method, headers: {} }
+  const opts = { method, headers: { ...authHeaders() } }
   if (body !== undefined) {
     if (isForm) opts.body = body
     else {
@@ -64,7 +69,7 @@ export async function askStream(question, rerank, onEvent) {
   try {
     r = await fetch('/api/ask', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ question, rerank }),
     })
   } catch {

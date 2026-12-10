@@ -1,6 +1,4 @@
 from __future__ import annotations
-import json
-import pickle
 from pathlib import Path
 from typing import List, Tuple, Dict, Any
 
@@ -10,6 +8,7 @@ import numpy as np
 from config import cfg
 from core.document_processor import Chunk
 from core.embeddings import get_embedding_model
+from core.safe_io import load_metadata, write_json
 
 
 class FAISSVectorStore:
@@ -52,14 +51,12 @@ class FAISSVectorStore:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         faiss.write_index(self.index, str(directory / "faiss.index"))
-        with open(directory / "metadata.pkl", "wb") as f:
-            pickle.dump({"metadata": self.metadata, "texts": self.texts}, f)
+        write_json(directory / "metadata.json", {"metadata": self.metadata, "texts": self.texts})
 
     def load(self, directory: Path | str) -> None:
         directory = Path(directory)
         self.index = faiss.read_index(str(directory / "faiss.index"))
-        with open(directory / "metadata.pkl", "rb") as f:
-            data = pickle.load(f)
+        data = load_metadata(directory)
         self.metadata = data["metadata"]
         self.texts = data["texts"]
 

@@ -1,0 +1,12 @@
+# Direct dependencies, pinned to the versions this project was tested with.
+# requirements.txt is generated from this file and requirements-server.in:
+#   uv pip compile requirements.in requirements-server.in --generate-hashes --python-version 3.13 -o requirements.txt
+faiss-cpu==1.16.1
+rank-bm25==0.2.2
+pypdf==7.3.0
+python-dotenv==1.2.4
+google-genai==3.8.0
+diskcache==5.6.3
+numpy==2.5.5
+rich==15.0.0
+tqdm==4.70.1

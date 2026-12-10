@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -38,8 +39,9 @@ from core.embeddings import get_embedding_model
 from core.hybrid_search import reciprocal_rank_fusion
 from core.memory import ConversationMemory
 from core.reranker import Reranker
+from core.safe_io import has_legacy_files, remove_legacy_files
 from core.vector_store import FAISSVectorStore
-from rag.pipeline import _build_user_prompt
+from rag.pipeline import UNTRUSTED_RULE, _build_user_prompt
 
 from server import evidence as E
 from server import settings as S
@@ -49,6 +51,9 @@ INDEX_DIR = cfg.index_dir
 MANIFEST_NAME = "manifest.json"
 MODEL_STATUS_FILE = S.STATE_DIR / "model_status.json"
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024
+MAX_FILES_PER_UPLOAD = 10
+MAX_PDF_PAGES = 1000
 EMBED_BATCH = 32
 MAX_EXCHANGES = 50
 MODEL_CHECK_MAX_AGE = 24 * 3600
@@ -60,6 +65,9 @@ CITATION_RULE = (
     "When a sentence uses information from a passage, end that sentence with the passage's number, "
     "for example [1] or [2][3]. Cite only with these numbers, never by file name or page."
 )
+
+
+log = logging.getLogger("kb")
 
 
 class Busy(RuntimeError):
@@ -105,7 +113,9 @@ def friendly_error(exc: Exception, model: Optional[str] = None) -> str:
         return "The Gemini API had a temporary problem. Try again in a moment."
     if isinstance(exc, (ConnectionError, TimeoutError)) or "connect" in msg.lower():
         return "Couldn't reach the Gemini API. Check the internet connection, then try again."
-    return f"Something went wrong: {msg[:200]}"
+    # The SDK's message can carry request details, so it goes to the log, not to the browser.
+    log.error("Unexpected error (%s): %s", type(exc).__name__, msg[:500])
+    return "Something went wrong. Check the server log for details, then try again."
 
 
 class KnowledgeBase:
@@ -138,6 +148,11 @@ class KnowledgeBase:
         if (INDEX_DIR / "faiss.index").exists():
             self.vs.load(INDEX_DIR)
             self.bm.load(INDEX_DIR)
+            if has_legacy_files(INDEX_DIR):
+                # Written by an older version with pickle: rewrite as JSON and drop the pickles.
+                self.vs.save(INDEX_DIR)
+                self.bm.save(INDEX_DIR)
+                remove_legacy_files(INDEX_DIR)
             manifest_path = INDEX_DIR / MANIFEST_NAME
             if manifest_path.exists():
                 self.manifest = json.loads(manifest_path.read_text())
@@ -335,6 +350,7 @@ class KnowledgeBase:
             raise Busy("Indexing is already running. Add files when it finishes.")
         saved: List[Path] = []
         rejected: List[Dict[str, str]] = []
+        taken = set()
         for raw_name, data in files:
             name = safe_name(raw_name or "")
             ext = Path(name).suffix
@@ -347,21 +363,28 @@ class KnowledgeBase:
                 err = "This file is empty"
             elif len(data) > MAX_UPLOAD_BYTES:
                 err = "Larger than 25 MB"
+            elif name in taken:
+                err = "This file name is listed twice in this upload"
             elif ext == ".pdf":
                 try:
                     if not data.startswith(b"%PDF"):
                         raise ValueError
-                    PdfReader(io.BytesIO(data))
+                    pages = len(PdfReader(io.BytesIO(data)).pages)
                 except Exception:
                     err = "This PDF could not be opened"
+                else:
+                    if pages > MAX_PDF_PAGES:
+                        err = f"More than {MAX_PDF_PAGES} pages"
             if err:
                 rejected.append({"name": raw_name, "error": err})
                 continue
             FILES_DIR.mkdir(parents=True, exist_ok=True)
             path = FILES_DIR / name
+            self._keep_previous(path)
             tmp = path.with_name(f".{name}.upload")
             tmp.write_bytes(data)
             tmp.replace(path)
+            taken.add(name)
             saved.append(path)
         return saved, rejected
 
@@ -385,6 +408,14 @@ class KnowledgeBase:
             self.job = job
         threading.Thread(target=self._run_job, args=(job, kind, paths or [], doc), daemon=True).start()
         return dict(job)
+
+    def _keep_previous(self, path: Path) -> None:
+        """Replacing a file keeps the old one in .kb/removed, so an upload can't destroy a document."""
+        if not path.exists():
+            return
+        dest_dir = S.STATE_DIR / "removed"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest_dir / f"{path.stem}.{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}{path.suffix}")
 
     def _archive_file(self, path: Path) -> None:
         """Move a removed document out of files/ (kept in .kb/removed, not deleted)."""
@@ -493,11 +524,7 @@ class KnowledgeBase:
                 vs.metadata.append({**c.metadata, "chunk_id": c.chunk_id, "text": c.text})
                 vs.texts.append(c.text)
         bm = BM25Store()
-        if vs.metadata:
-            bm.add_chunks([
-                Chunk(text=m["text"], metadata={k: v for k, v in m.items() if k not in ("text", "chunk_id")})
-                for m in vs.metadata
-            ])
+        bm.set_entries(vs.metadata)  # same entries and chunk ids as the vector store
 
         # 5. Save to disk, then swap in the new index
         self._stage(job, 4)
@@ -519,6 +546,7 @@ class KnowledgeBase:
         with self.lock:
             for f in tmp.iterdir():
                 os.replace(f, INDEX_DIR / f.name)
+            remove_legacy_files(INDEX_DIR)
             shutil.rmtree(tmp, ignore_errors=True)
             self.vs, self.bm, self.manifest = vs, bm, new_manifest
             self._apply_index_model()
@@ -676,7 +704,7 @@ class KnowledgeBase:
             "memory": _sha(memory_text),
         }, sort_keys=True)
         if s["cache_ttl"] > 0:
-            hit: Any = self.cache.get(question, cache_ctx)  # diskcache stores any picklable value
+            hit: Any = self.cache.get(question, cache_ctx)  # cached values are stored as JSON
             if isinstance(hit, dict) and hit.get("v") == "kb-ui-1":
                 exchange = {**hit["exchange"], "id": uuid.uuid4().hex[:12], "cached": True,
                             "elapsed": round(time.perf_counter() - t0, 2), "created_at": now_iso()}
@@ -700,7 +728,7 @@ class KnowledgeBase:
             stage_model = s["llm_model"]
             with self.lock:
                 prompt = _build_user_prompt(question, final, self.memory)
-            system = s["system_prompt"].strip() + "\n\n" + CITATION_RULE
+            system = s["system_prompt"].strip() + "\n\n" + CITATION_RULE + "\n\n" + UNTRUSTED_RULE
             parts: List[str] = []
             stream = self._client.models.generate_content_stream(
                 model=s["llm_model"], contents=prompt,

@@ -52,7 +52,8 @@ function CiteMarkdown({ text, sources, active, onCite, inert = false }) {
   const components = useMemo(() => ({
     a({ href, children }) {
       const m = /^#cite-(\d+)$/.exec(href || '')
-      if (!m) return <a className="lnk" href={href} target="_blank" rel="noreferrer noopener">{children}</a>
+      // Answers are built from uploaded files, so a link in one is not trusted: show its text, don't link it.
+      if (!m) return <span>{children}</span>
       const n = Number(m[1])
       if (inert) return <span className="cite" aria-hidden="true">{n}</span>
       const src = sources && sources[n - 1]
@@ -70,7 +71,16 @@ function CiteMarkdown({ text, sources, active, onCite, inert = false }) {
       )
     },
   }), [sources, active, onCite, inert])
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{linked}</ReactMarkdown>
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={components}
+      disallowedElements={['img']}
+      urlTransform={(url) => (/^#cite-\d+$/.test(url) ? url : '')}
+    >
+      {linked}
+    </ReactMarkdown>
+  )
 }
 
 function Turn({ ex, active, onCite }) {
